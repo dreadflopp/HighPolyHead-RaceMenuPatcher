@@ -23,6 +23,7 @@ namespace HighPolyHeadUpdateRaces
         }
         
         private static readonly ModKey ModKey = ModKey.FromNameAndExtension("High Poly Head.esm");
+        private static readonly FormKey PlayerFormKey = new FormKey(Skyrim.ModKey, 0x000007);
         private static readonly HashSet<ModKey> VanillaMasters = new()
         {
             Skyrim.ModKey,
@@ -231,7 +232,9 @@ namespace HighPolyHeadUpdateRaces
                     var isRacePreset = racePresetKeys.Contains(npcPreset.FormKey)
                         && npcPreset.Configuration.Flags.HasFlag(NpcConfiguration.Flag.IsCharGenFacePreset);
 
-                    if (!isRacePreset && !npcPreset.Race.Equals(Skyrim.Race.FoxRace))
+                    // Let the player inherit the updated race defaults.
+                    if (!isRacePreset && npcPreset.FormKey != PlayerFormKey
+                        && !npcPreset.Race.Equals(Skyrim.Race.FoxRace))
                     {
                         // additional filtering - ra2phoenix
                         // don't need to patch DefaultRace
