@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.FormKeys.SkyrimSE;
 using Mutagen.Bethesda.Synthesis;
 using Mutagen.Bethesda.Skyrim;
 using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Plugins.Cache;
 using System.Threading.Tasks;
 using Noggog;
 
@@ -21,6 +23,40 @@ namespace HighPolyHeadUpdateRaces
         }
         
         private static readonly ModKey ModKey = ModKey.FromNameAndExtension("High Poly Head.esm");
+        private static readonly HashSet<ModKey> VanillaMasters = new()
+        {
+            Skyrim.ModKey,
+            Update.ModKey,
+            Dawnguard.ModKey,
+            HearthFires.ModKey,
+            Dragonborn.ModKey,
+        };
+        private const string HighPolyHeadPrefix = "00KLH_";
+
+        private static bool CoversPlayableHeadPart(
+            IHeadPartGetter vanillaPart, IHeadPartGetter replacementPart, ILinkCache linkCache)
+        {
+            const HeadPart.Flag sexFlags = HeadPart.Flag.Male | HeadPart.Flag.Female;
+            var vanillaSexes = vanillaPart.Flags & sexFlags;
+            if (!replacementPart.Flags.HasFlag(HeadPart.Flag.Playable)
+                || vanillaSexes == 0
+                || (replacementPart.Flags & vanillaSexes) != vanillaSexes)
+            {
+                return false;
+            }
+
+            if (!vanillaPart.ValidRaces.TryResolve(linkCache, out var vanillaRaces)
+                || !replacementPart.ValidRaces.TryResolve(linkCache, out var replacementRaces)
+                || vanillaRaces.Items is not { Count: > 0 } vanillaRaceItems
+                || replacementRaces.Items is not { Count: > 0 } replacementRaceItems)
+            {
+                return false;
+            }
+
+            var replacementRaceKeys = replacementRaceItems.Select(race => race.FormKey).ToHashSet();
+            return vanillaRaceItems.All(race =>
+                replacementRaceKeys.Contains(race.FormKey) && linkCache.TryResolve<IRaceGetter>(race.FormKey, out _));
+        }
 
         private static void RunPatch(IPatcherState<ISkyrimMod, ISkyrimModGetter> state)
         {
@@ -36,35 +72,51 @@ namespace HighPolyHeadUpdateRaces
             // Dictionary of the Race record headparts NPCs inherit that need replacing in the presets
             var raceHeadPartsMale = new Dictionary<IFormLinkGetter<IRaceGetter>, HashSet<IFormLinkGetter<IHeadPartGetter>>>();
             var raceHeadPartsFemale = new Dictionary<IFormLinkGetter<IRaceGetter>, HashSet<IFormLinkGetter<IHeadPartGetter>>>();
+            var racePresetKeys = new HashSet<FormKey>();
             
-            // List of Brow headparts
-            
-            foreach (var hphHeadPart in state.LoadOrder.PriorityOrder.OnlyEnabled().HeadPart().WinningOverrides())
+            var headParts = state.LoadOrder.PriorityOrder.OnlyEnabled().HeadPart().WinningOverrides().ToList();
+            var vanillaPartsByIdAndType = headParts
+                .Where(part => VanillaMasters.Contains(part.FormKey.ModKey) && !string.IsNullOrEmpty(part.EditorID) && part.Type.HasValue)
+                .ToLookup(part => (EditorId: part.EditorID!.ToUpperInvariant(), part.Type));
+            var hphPartsByIdAndType = headParts
+                .Where(part => part.FormKey.ModKey == ModKey
+                    && part.EditorID is { } editorId
+                    && editorId.Length > HighPolyHeadPrefix.Length
+                    && editorId.StartsWith(HighPolyHeadPrefix, StringComparison.OrdinalIgnoreCase)
+                    && part.Type.HasValue)
+                .ToLookup(part => (EditorId: part.EditorID![HighPolyHeadPrefix.Length..].ToUpperInvariant(), part.Type));
+
+            foreach (var hphParts in hphPartsByIdAndType)
             {
-                if (hphHeadPart.EditorID == null || !hphHeadPart.EditorID.StartsWith("00KLH_")) continue;
-                // for each HPH record, loop through the vanilla ones again - seems a bit inefficient? compare two lists with LINQ instead?
-                foreach (var vanillaHeadPart in state.LoadOrder.PriorityOrder.HeadPart().WinningOverrides())
+                var vanillaParts = vanillaPartsByIdAndType[hphParts.Key].ToList();
+                if (vanillaParts.Count == 0) continue;
+                if (vanillaParts.Count > 1 || hphParts.Count() > 1)
                 {
-                    if (vanillaHeadPart.EditorID != null && hphHeadPart.EditorID.EndsWith(vanillaHeadPart.EditorID) 
-                                                         && !vanillaHeadPart.EditorID.StartsWith("00KLH_") )
-                    {
-                        if (!vanillaToHphParts.ContainsKey(vanillaHeadPart.ToLinkGetter()))
-                        {
-                            vanillaToHphParts[vanillaHeadPart.ToLinkGetter()] = hphHeadPart.ToLinkGetter();
-                        }
-                        IHeadPart gimmeHead = state.PatchMod.HeadParts.GetOrAddAsOverride(vanillaHeadPart);
-                        gimmeHead.Flags &= ~HeadPart.Flag.Playable;
-                    }
+                    Console.WriteLine($"Skipping ambiguous head-part match for {vanillaParts[0].EditorID} ({hphParts.Key.Type}).");
+                    continue;
                 }
+
+                var vanillaPart = vanillaParts[0];
+                var replacementPart = hphParts.Single();
+                vanillaToHphParts.Add(vanillaPart.ToLinkGetter(), replacementPart.ToLinkGetter());
+                if (!vanillaPart.Flags.HasFlag(HeadPart.Flag.Playable)
+                    || !CoversPlayableHeadPart(vanillaPart, replacementPart, state.LinkCache))
+                {
+                    continue;
+                }
+
+                var vanillaOverride = state.PatchMod.HeadParts.GetOrAddAsOverride(vanillaPart);
+                vanillaOverride.Flags &= ~HeadPart.Flag.Playable;
             }
 
             foreach (var raceRecord in state.LoadOrder.PriorityOrder.OnlyEnabled().Race().WinningOverrides())
             {
-                if (raceRecord.EditorID == null)
+                if (raceRecord.HeadData == null)
                 {
                     continue;
                 }
-                if (raceRecord.HeadData == null)
+
+                if (raceRecord.EditorID == null)
                 {
                     continue;
                 }
@@ -93,6 +145,17 @@ namespace HighPolyHeadUpdateRaces
                 }
 
                 // end additional logic
+
+                if (raceRecord.HeadData.Male is { } maleHeadData)
+                {
+                    foreach (var preset in maleHeadData.RacePresets)
+                        racePresetKeys.Add(preset.FormKey);
+                }
+                if (raceRecord.HeadData.Female is { } femaleHeadData)
+                {
+                    foreach (var preset in femaleHeadData.RacePresets)
+                        racePresetKeys.Add(preset.FormKey);
+                }
 
                 var hasMaleOverride = false;
                 var hasFemaleOverride = false;
@@ -163,12 +226,11 @@ namespace HighPolyHeadUpdateRaces
             {
                 try
                 {
-                    if (npcPreset.EditorID == null) continue;
-                    var eid = npcPreset.EditorID;
+                    // Some in-game actors also carry the preset flag.
+                    var isRacePreset = racePresetKeys.Contains(npcPreset.FormKey)
+                        && npcPreset.Configuration.Flags.HasFlag(NpcConfiguration.Flag.IsCharGenFacePreset);
 
-                    var withoutLastTwo = (eid.Length > 2) ? eid[..^2] : eid;
-
-                    if (!withoutLastTwo.EndsWith("Preset") && !npcPreset.Race.Equals(Skyrim.Race.FoxRace))
+                    if (!isRacePreset && !npcPreset.Race.Equals(Skyrim.Race.FoxRace))
                     {
                         // additional filtering - ra2phoenix
                         // don't need to patch DefaultRace
@@ -206,26 +268,26 @@ namespace HighPolyHeadUpdateRaces
 
                         // end additional filtering
 
-                        var changed = false;
-                        var npcPartTypes = new HashSet<HeadPart.TypeEnum>();
-
-                        var npcDeepCopy = npcPreset.DeepCopy();
-
-                        foreach (var part in npcDeepCopy.HeadParts)
-                        {
-                            if (!part.TryResolve(state.LinkCache, out var headPartGetter)) continue;
-                            if (headPartGetter.Type != null) npcPartTypes.Add((HeadPart.TypeEnum) headPartGetter.Type);
-                        }
-
-                        var raceHeadParts = npcDeepCopy.Configuration.Flags.HasFlag(NpcConfiguration.Flag.Female)
+                        var raceHeadParts = npcPreset.Configuration.Flags.HasFlag(NpcConfiguration.Flag.Female)
                             ? raceHeadPartsFemale
                             : raceHeadPartsMale;
 
-                        if (!raceHeadParts.TryGetValue(npcDeepCopy.Race, out var currentRaceHeadParts))
+                        if (!raceHeadParts.TryGetValue(npcPreset.Race, out var currentRaceHeadParts))
                         {
                             continue;
                         }
 
+                        var npcPartTypes = new HashSet<HeadPart.TypeEnum>();
+                        foreach (var part in npcPreset.HeadParts)
+                        {
+                            if (!part.TryResolve(state.LinkCache, out var headPartGetter))
+                                throw new InvalidOperationException($"Could not resolve NPC head part {part.FormKey} while preserving race defaults.");
+                            if (headPartGetter.Type is { } type)
+                                npcPartTypes.Add(type);
+                        }
+
+                        var changed = false;
+                        var npcDeepCopy = npcPreset.DeepCopy();
                         foreach (var part in currentRaceHeadParts)
                         {
                             part.TryResolve(state.LinkCache, out var headPartGetter);
@@ -241,26 +303,23 @@ namespace HighPolyHeadUpdateRaces
                         }
                     }
 
-                    if (!withoutLastTwo.EndsWith("Preset")) continue;
-                    var npcOverride = state.PatchMod.Npcs.GetOrAddAsOverride(npcPreset);
-                    for (var index = 0; index < npcOverride.HeadParts.Count; index++)
+                    if (!isRacePreset) continue;
+                    for (var index = 0; index < npcPreset.HeadParts.Count; index++)
                     {
-                        if (!vanillaToHphParts.TryGetValue(npcOverride.HeadParts[index], out var replacementHead))
+                        if (!vanillaToHphParts.TryGetValue(npcPreset.HeadParts[index], out var replacementHead))
                         {
                             continue;
                         }
 
+                        var npcOverride = state.PatchMod.Npcs.GetOrAddAsOverride(npcPreset);
                         npcOverride.HeadParts[index] = replacementHead;
                     }
                 }
-                catch (Exception e)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    Console.WriteLine($"Error: {e.Message}");
-                    Console.WriteLine($"Error NPC: {npcPreset}");
-                    Console.WriteLine($"Error NPC EditorID: {npcPreset.EditorID}");
-                    Console.WriteLine($"Stack trace: {e.StackTrace}");
+                    throw new InvalidOperationException(
+                        $"Failed to patch NPC '{npcPreset.EditorID ?? "<no EditorID>"}' ({npcPreset.FormKey}).", ex);
                 }
-                
             }
         }
     }
