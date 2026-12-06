@@ -222,6 +222,7 @@ namespace HighPolyHeadUpdateRaces
             }
             // Now NPC records for preset defaults
             // by now you can tell ive given up on efficiency and just wanted to get the damn thing working
+            var skippedRaceDefaults = 0;
             foreach(var npcPreset in state.LoadOrder.PriorityOrder.OnlyEnabled().Npc().WinningOverrides())
             {
                 try
@@ -277,29 +278,38 @@ namespace HighPolyHeadUpdateRaces
                             continue;
                         }
 
+                        var canPreserveRaceDefaults = true;
                         var npcPartTypes = new HashSet<HeadPart.TypeEnum>();
                         foreach (var part in npcPreset.HeadParts)
                         {
                             if (!part.TryResolve(state.LinkCache, out var headPartGetter))
-                                throw new InvalidOperationException($"Could not resolve NPC head part {part.FormKey} while preserving race defaults.");
+                            {
+                                Console.WriteLine($"Warning: Skipping race-default changes for NPC '{npcPreset.EditorID ?? "<no EditorID>"}' ({npcPreset.FormKey}) because head part {part.FormKey} could not be resolved.");
+                                skippedRaceDefaults++;
+                                canPreserveRaceDefaults = false;
+                                break;
+                            }
                             if (headPartGetter.Type is { } type)
                                 npcPartTypes.Add(type);
                         }
 
-                        var changed = false;
-                        var npcDeepCopy = npcPreset.DeepCopy();
-                        foreach (var part in currentRaceHeadParts)
+                        if (canPreserveRaceDefaults)
                         {
-                            part.TryResolve(state.LinkCache, out var headPartGetter);
-                            if (headPartGetter?.Type == null) continue;
-                            if (npcPartTypes.Contains((HeadPart.TypeEnum) headPartGetter.Type)) continue;
-                            npcDeepCopy.HeadParts.Add(part);
-                            changed = true;
-                        }
+                            var changed = false;
+                            var npcDeepCopy = npcPreset.DeepCopy();
+                            foreach (var part in currentRaceHeadParts)
+                            {
+                                part.TryResolve(state.LinkCache, out var headPartGetter);
+                                if (headPartGetter?.Type == null) continue;
+                                if (npcPartTypes.Contains((HeadPart.TypeEnum) headPartGetter.Type)) continue;
+                                npcDeepCopy.HeadParts.Add(part);
+                                changed = true;
+                            }
 
-                        if (changed)
-                        {
-                            state.PatchMod.Npcs.Set(npcDeepCopy);
+                            if (changed)
+                            {
+                                state.PatchMod.Npcs.Set(npcDeepCopy);
+                            }
                         }
                     }
 
@@ -321,6 +331,9 @@ namespace HighPolyHeadUpdateRaces
                         $"Failed to patch NPC '{npcPreset.EditorID ?? "<no EditorID>"}' ({npcPreset.FormKey}).", ex);
                 }
             }
+
+            if (skippedRaceDefaults > 0)
+                Console.WriteLine($"Skipped race-default changes for {skippedRaceDefaults} NPC(s) with unresolved head parts.");
         }
     }
 }
