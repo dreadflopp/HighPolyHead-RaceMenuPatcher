@@ -1,28 +1,28 @@
 # High Poly Head - RaceMenu Patcher
 
-This Tool patches RaceMenu relevant records to use High Poly Head records instead of their equivalent vanilla Records for character creation, making the default presets use the High Poly Head parts, normally you need to manually select the High Poly Head parts not anymore.
-And it disables all their vanilla equivalent parts for character creation to prevent the use of the replaced parts.
+This Synthesis patcher makes High Poly Head the default for eligible races and character creation presets in RaceMenu. It keeps vanilla head parts selectable wherever it cannot verify that their replacements cover the same sexes and races.
+
+This project is a fork of EzioTheDeadPoet's [HighPolyHead-RaceMenuPatcher](https://github.com/EzioTheDeadPoet/HighPolyHead-RaceMenuPatcher).
 
 To some this might look like a useless thing since "it is only a few clicks", well while that is correct those are clicks you can save yourself (if you love creating characters a lot even more so) or others (if you are making a collection or wabbajack modlist).
 
 ## Requirements
 
+- An enabled `High Poly Head.esm`.
+- The .NET 10 SDK to build and run this patcher in Synthesis.
 - You need to have finished your NPC replacer setup.
     - It can be changed afterwards, but you should sort out all your NPC overwrites and patches before using this.
     - I highly recommend [focustense's EasyNPC Tool](https://www.nexusmods.com/skyrimspecialedition/mods/52313) for managing your NPCs.
 - You need to remove all other patches you might have that address the character creation with in regards to High Poly Head.
     - This means patches that remove Vanilla headparts from character creation by tweaking heaparts in the headpart records or the race records. (Using the Vampire fix included with the High Poly Head FOMOD is fine!)
-- A working [Synthesis](https://github.com/Mutagen-Modding/Synthesis/wiki/Installation) setup.
+- A working Synthesis setup. [Synthesis installation guide](https://mutagen-modding.github.io/Synthesis/Installation/)
 - Make sure to run Synthesis through your Mod Manager (in my case Mod Organizer 2).
 
 ## Installation
 
-- Download the .synth file from this [modpage](https://www.nexusmods.com/skyrimspecialedition/mods/71332).
-- Launch your Synthesis installation.
-    - From your mod manager of choice.
-- Double-click the .synth file.
-
-Instructions for this step with a gif are found [here](https://github.com/Mutagen-Modding/Synthesis/wiki/Typical-Usage#using-synth-files) in the official Synthesis Wiki.
+- To use a hosted copy of this fork, add it manually as a Git Repository patcher in Synthesis using its repository URL. [Git Repository patcher guide](https://mutagen-modding.github.io/Synthesis/Git-Repository-Patcher/#manual-input)
+- To use a local checkout, add `High Poly Head - RaceMenu Patcher.sln` as a Local Solution patcher. [Synthesis guide for solution patchers](https://mutagen-modding.github.io/Synthesis/devs/Running-and-Debugging/)
+- The original release and its `.synth` file are available from the upstream mod page. [Original Nexus Mods release](https://www.nexusmods.com/skyrimspecialedition/mods/71332)
 
 ## Usage
 
@@ -31,19 +31,22 @@ Make sure that the generated esp is enabled in your loadorder after closing Synt
 
 ## FAQ
 
-### What exactly is this patcher doing ?
+### What does the patcher do?
 
-- It starts with searching for vanilla versions of High Poly Head (HPH) parts and stores that 1:1 binding.
-- While searching it removes the playable flag from every headpart that has a HPH replacement (this flag decides which parts are selectable inside of the RaceMenu).
-- But since that isn't enough (race presets still load the vanilla headparts into the RaceMenu) the patcher uses that 1:1 connection to replace the headparts for the races storing the replaced headparts categorized in a searchable way going from "Race -> Gender -> Headpart-list"
-- Now the character creation works, but why did we store the replaced headparts ? Well the way headparts for NPCs work is based on object inheritance, so if an NPC is a nord it gets all the records and looks like the default nord, but if you want to change the NPCs looks the NPC record only stores what is different to the template it was build from. Causing and issue with the replaced head parts for the races and the facegen meshes for the NPCs causing the [Dark Face Bug](https://ck.uesp.net/wiki/Dark_Face_Bug). To fix that we now use the data stored in the previous step and go through every NPC and check if they are missing a headpart that was part of their race template and add those missing headparts back to the NPCs.
-- And with that we are done.
+- It matches head parts defined by `High Poly Head.esm` to parts defined by the base game or official DLC. It removes the `00KLH_` prefix from the High Poly Head EditorID and checks the full remaining ID and head-part type. If the match is ambiguous, it logs the issue and skips the match.
+- It applies those matches to eligible race defaults and character creation presets. A preset is an NPC record with the `IsCharGenFacePreset` flag that an eligible race lists as a starting face.
+- It clears the vanilla part's `Playable` flag only if the replacement is playable and covers every sex and race supported by the vanilla part. If coverage is narrower or the race lists cannot be verified, the vanilla choice remains available.
+- When a race default changes, the patcher adds the original part directly to affected NPCs that lack an explicit part of that type. This keeps those NPCs consistent with their existing FaceGen and helps prevent the dark face bug. [Dark Face Bug](https://ck.uesp.net/wiki/Dark_Face_Bug)
 
-### Can I look at the code for this ?
+### Why did the patcher stop on an NPC?
 
-Sure, it is licensed under a GPL-3.0 License and can be inspected on [GitHub](https://github.com/EzioTheDeadPoet/HighPolyHead-RaceMenuPatcher).
+An NPC patching error stops the run. The error reports the NPC's EditorID and FormKey. If the patcher needs to preserve an NPC's original appearance and cannot resolve an explicit head part, it also reports that part's FormKey. Stopping prevents an incomplete run from being reported as successful after race defaults have changed.
 
-### Why did you make this patcher ?
+### Can I look at the code?
+
+The source is in this repository under the [GPL-3.0 license](License.md).
+
+### Why did the original author make this patcher?
 
 - Because I want to improve the quality of modded setups. Especially the ones I share in the form of Wabbajack Modlist similar to many other and collections.
 - And because I am a programmer and we love to spent multiple hours on code to save ourself from having to do stuff manually. This has multiple reasons,
